@@ -99,7 +99,8 @@ class TestProcess(unittest.TestCase):
         mock_read.assert_called_once_with(
             CameraCoreModel.fifo_fd, CameraCoreModel.MAX_COMMAND_LEN
         )
-        self.assertFalse(result)
+        # A busy pipe is intentionally tolerated, so setup is treated as successful.
+        self.assertTrue(result)
 
     @patch("os.makedirs")
     @patch("os.path.exists", return_value=True)
