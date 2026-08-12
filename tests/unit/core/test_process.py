@@ -907,6 +907,16 @@ class TestProcess(unittest.TestCase):
         cams[0].set_image_adjustment.assert_called_once_with("AwbMode", "auto")
 
     @patch("builtins.print")
+    def test_execute_command_focus(self, mock_print):
+        cams = {0: MagicMock()}
+        cams[0].current_status = "active"
+        cams[0].cam_index_str = "0"
+        threads = []
+        cmd_tuple = ("fo", "manual 150")
+        execute_command(0, cams, threads, cmd_tuple)
+        cams[0].set_image_adjustment.assert_called_once_with("AfMode", "manual 150")
+
+    @patch("builtins.print")
     def test_execute_command_white_balance(self, mock_print):
         cams = {0: MagicMock()}
         cams[0].current_status = "active"
