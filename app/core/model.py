@@ -61,6 +61,7 @@ class CameraCoreModel:
         "ix+ix": None,
         "1s": "solo_stream_mode",
         "wb": "white_balance",
+        "fo": "focus_mode",
         "ag": ["autowbgain_r", "autowbgain_b"],
         "tl": "timelapse_start_stop",
         "tv": "tl_interval",
@@ -102,6 +103,7 @@ class CameraCoreModel:
             "analogue_gain": 7.0,  # This is ISO in RaspiMJPEG.
             "exposure_compensation": 0,
             "white_balance_mode": libcamera.controls.AwbModeEnum.Auto,
+            "focus_mode": libcamera.controls.AfModeEnum.Continuous,
             "colorgains_red": 0.0,  # Used as a tuple with colorgains_blue for ColorGains.
             "colorgains_blue": 0.0,
             "rotation": 0,
@@ -253,11 +255,22 @@ class CameraCoreModel:
         else:
             print("no autostart")
 
-        # Set AutoFocus for Arducam: https://docs.arducam.com/Raspberry-Pi-Camera/Native-camera/PiCamera2-User-Guide/
-        # 0 = Manual, 1 = Auto, 2 = Continuous
-        # For manual, takes LenPosition as a parameter: self.picam2.set_controls({"AfMode": 0, "LensPosition": 5})
-        if self.cam_model == "ov64a40":
-            self.picam2.set_controls({"AfMode": 1, "AfTrigger": 0})
+        if self.has_autofocus():
+            autofocus_settings = {"AfMode": self.config["focus_mode"]}
+            if self.config["focus_mode"] == libcamera.controls.AfModeEnum.Auto:
+                autofocus_settings["AfTrigger"] = (
+                    libcamera.controls.AfTriggerEnum.Start
+                )
+            elif (
+                self.config["focus_mode"] == libcamera.controls.AfModeEnum.Manual
+                and "lens_position" in self.config
+            ):
+                autofocus_settings["LensPosition"] = self.config["lens_position"]
+            self.picam2.set_controls(autofocus_settings)
+
+    def has_autofocus(self):
+        """Returns whether the camera supports autofocus controls."""
+        return "AfMode" in self.picam2.camera_controls
 
     def setup_pre_callback(self, request):
         """
@@ -743,6 +756,24 @@ class CameraCoreModel:
             mode = parsed_configs["white_balance"].lower()
             if mode in enum_dict:
                 self.config["white_balance_mode"] = enum_dict[mode]
+        if "focus_mode" in parsed_configs:
+            enum_dict = {
+                "continuous": libcamera.controls.AfModeEnum.Continuous,
+                "auto": libcamera.controls.AfModeEnum.Auto,
+                "manual": libcamera.controls.AfModeEnum.Manual,
+            }
+            focus_settings = parsed_configs["focus_mode"].strip().split()
+            mode = focus_settings[0].lower() if focus_settings else ""
+            valid_setting = mode in enum_dict
+            if mode == "manual" and len(focus_settings) == 2:
+                try:
+                    self.config["lens_position"] = int(focus_settings[1]) / 100
+                except ValueError:
+                    valid_setting = False
+            elif len(focus_settings) != 1:
+                valid_setting = False
+            if valid_setting:
+                self.config["focus_mode"] = enum_dict[mode]
         if "autowbgain_r" in parsed_configs:
             self.config["colorgains_red"] = float(parsed_configs["autowbgain_r"]) / 100
         if "autowbgain_b" in parsed_configs:
@@ -1027,6 +1058,43 @@ class CameraCoreModel:
             else:
                 print(f"ERROR: Invalid white balance mode: {value}")
                 return False
+        elif adjustment_type == "AfMode":
+            if not self.has_autofocus():
+                print("ERROR: Autofocus is not supported by this camera.")
+                return False
+            enum_dict = {
+                "continuous": libcamera.controls.AfModeEnum.Continuous,
+                "auto": libcamera.controls.AfModeEnum.Auto,
+                "manual": libcamera.controls.AfModeEnum.Manual,
+            }
+            focus_settings = value.strip().split()
+            mode = focus_settings[0].lower() if focus_settings else ""
+            if mode not in enum_dict:
+                print(f"ERROR: Invalid autofocus mode: {value}")
+                return False
+            if mode == "manual":
+                if len(focus_settings) > 2:
+                    print(f"ERROR: Invalid autofocus mode: {value}")
+                    return False
+            elif len(focus_settings) != 1:
+                print(f"ERROR: Invalid autofocus mode: {value}")
+                return False
+            autofocus_settings = {"AfMode": enum_dict[mode]}
+            if mode == "auto":
+                autofocus_settings["AfTrigger"] = (
+                    libcamera.controls.AfTriggerEnum.Start
+                )
+            elif mode == "manual" and len(focus_settings) == 2:
+                try:
+                    lens_position = int(focus_settings[1]) / 100
+                except ValueError:
+                    print(f"ERROR: Invalid lens position: {focus_settings[1]}")
+                    return False
+                autofocus_settings["LensPosition"] = lens_position
+                self.config["lens_position"] = lens_position
+            self.config["focus_mode"] = enum_dict[mode]
+            self.picam2.set_controls(autofocus_settings)
+            return True
         else:
             print(f"ERROR: Invalid adjustment type: {adjustment_type}")
             return False

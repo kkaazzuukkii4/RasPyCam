@@ -450,6 +450,9 @@ def execute_command(index, cams, threads, cmd_tuple):
                 f"Setting white balance for camera {model.cam_index_str} to {cmd_param}"
             )
             success = model.set_image_adjustment("AwbMode", cmd_param)
+        elif cmd_code == "fo":  # Focus
+            print(f"Setting focus for camera {model.cam_index_str} to {cmd_param}")
+            success = model.set_image_adjustment("AfMode", cmd_param)
         elif cmd_code == "ag":  # Color Gains
             print(
                 f"Setting colour gains for camera {model.cam_index_str} to {cmd_param}"

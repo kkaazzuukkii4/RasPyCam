@@ -2,6 +2,7 @@ from datetime import datetime
 import os
 import unittest
 from unittest.mock import call, patch, mock_open, MagicMock
+import libcamera
 import numpy as np
 from core.model import CameraCoreModel  # type: ignore
 
@@ -97,22 +98,47 @@ class TestCameraCoreModelInit(unittest.TestCase):
         self.assertEqual(model.current_status, "ready")
 
     @patch("core.model.Picamera2")
-    def test_camera_model_ov64a40(self, mock_picamera2):
-        """Test the camera model ov64a40 functionality."""
-        camera_info = {"Model": "ov64a40", "Num": 0}
+    def test_autofocus_initialization(self, mock_picamera2):
+        """Test autofocus initialization for a supported camera."""
+        camera_info = {"Model": "test_model", "Num": 0}
         config_path = None
 
+        mock_picamera2.return_value.camera_controls = {"AfMode": MagicMock()}
         mock_picamera2.return_value.camera_config = {
             "main": {"size": (1920, 1080), "format": "YUV420"},
             "lores": {"size": (640, 480), "format": "YUV420"},
         }
         mock_picamera2.return_value.sensor_resolution = (1920, 1080)
 
-        _ = CameraCoreModel(camera_info, config_path)
+        model = CameraCoreModel(camera_info, config_path)
 
         mock_picamera2.return_value.set_controls.assert_called_with(
-            {"AfMode": 1, "AfTrigger": 0}
+            {"AfMode": libcamera.controls.AfModeEnum.Continuous}
         )
+        self.assertTrue(model.has_autofocus())
+
+    @patch("core.model.Picamera2")
+    def test_no_autofocus_initialization(self, mock_picamera2):
+        """Test autofocus initialization is skipped for an unsupported camera."""
+        camera_info = {"Model": "test_model", "Num": 0}
+        config_path = None
+
+        mock_picamera2.return_value.camera_controls = {}
+        mock_picamera2.return_value.camera_config = {
+            "main": {"size": (1920, 1080), "format": "YUV420"},
+            "lores": {"size": (640, 480), "format": "YUV420"},
+        }
+        mock_picamera2.return_value.sensor_resolution = (1920, 1080)
+
+        model = CameraCoreModel(camera_info, config_path)
+
+        autofocus_calls = [
+            control_call
+            for control_call in mock_picamera2.return_value.set_controls.call_args_list
+            if "AfMode" in control_call.args[0]
+        ]
+        self.assertEqual(autofocus_calls, [])
+        self.assertFalse(model.has_autofocus())
 
 
 # Test the PreCallback Functionality
@@ -556,6 +582,16 @@ class TestCameraCoreModelSetCameraConfiguration(TestCameraCoreModelBase):
 
 # Test the Set Image Controls Functionality
 class TestCameraCoreModelSetImageAdjustment(TestCameraCoreModelBase):
+    def test_has_autofocus(self):
+        self.model.picam2.camera_controls = {"AfMode": MagicMock()}
+
+        self.assertTrue(self.model.has_autofocus())
+
+    def test_has_no_autofocus(self):
+        self.model.picam2.camera_controls = {}
+
+        self.assertFalse(self.model.has_autofocus())
+
     def test_set_image_adjustment_sharpness(self):
         self.model.set_image_adjustment("Sharpness", 0)
         self.assertEqual(self.model.config["sharpness"], 1)
@@ -587,6 +623,84 @@ class TestCameraCoreModelSetImageAdjustment(TestCameraCoreModelBase):
         self.assertEqual(self.model.config["saturation"], 32.0)
         self.model.set_image_adjustment("Saturation", -100)
         self.assertEqual(self.model.config["saturation"], 0)
+
+    def test_set_image_adjustment_focus_continuous(self):
+        self.model.picam2.camera_controls = {"AfMode": MagicMock()}
+        self.model.picam2.set_controls.reset_mock()
+
+        result = self.model.set_image_adjustment("AfMode", "CONTINUOUS")
+
+        self.assertTrue(result)
+        self.assertEqual(
+            self.model.config["focus_mode"],
+            libcamera.controls.AfModeEnum.Continuous,
+        )
+        self.model.picam2.set_controls.assert_called_once_with(
+            {"AfMode": libcamera.controls.AfModeEnum.Continuous}
+        )
+
+    def test_set_image_adjustment_focus_auto(self):
+        self.model.picam2.camera_controls = {"AfMode": MagicMock()}
+        self.model.picam2.set_controls.reset_mock()
+
+        result = self.model.set_image_adjustment("AfMode", "auto")
+
+        self.assertTrue(result)
+        self.model.picam2.set_controls.assert_called_once_with(
+            {
+                "AfMode": libcamera.controls.AfModeEnum.Auto,
+                "AfTrigger": libcamera.controls.AfTriggerEnum.Start,
+            }
+        )
+
+    def test_set_image_adjustment_focus_manual(self):
+        self.model.picam2.camera_controls = {"AfMode": MagicMock()}
+        self.model.picam2.set_controls.reset_mock()
+
+        result = self.model.set_image_adjustment("AfMode", "manual 150")
+
+        self.assertTrue(result)
+        self.model.picam2.set_controls.assert_called_once_with(
+            {
+                "AfMode": libcamera.controls.AfModeEnum.Manual,
+                "LensPosition": 1.5,
+            }
+        )
+
+    def test_set_image_adjustment_focus_manual_without_position(self):
+        self.model.picam2.camera_controls = {"AfMode": MagicMock()}
+        self.model.picam2.set_controls.reset_mock()
+
+        result = self.model.set_image_adjustment("AfMode", "manual")
+
+        self.assertTrue(result)
+        self.model.picam2.set_controls.assert_called_once_with(
+            {"AfMode": libcamera.controls.AfModeEnum.Manual}
+        )
+
+    @patch("builtins.print")
+    def test_set_image_adjustment_focus_unsupported(self, mock_print):
+        self.model.picam2.camera_controls = {}
+        self.model.picam2.set_controls.reset_mock()
+
+        result = self.model.set_image_adjustment("AfMode", "continuous")
+
+        self.assertFalse(result)
+        mock_print.assert_called_once_with(
+            "ERROR: Autofocus is not supported by this camera."
+        )
+        self.model.picam2.set_controls.assert_not_called()
+
+    @patch("builtins.print")
+    def test_set_image_adjustment_focus_invalid_position(self, mock_print):
+        self.model.picam2.camera_controls = {"AfMode": MagicMock()}
+        self.model.picam2.set_controls.reset_mock()
+
+        result = self.model.set_image_adjustment("AfMode", "manual invalid")
+
+        self.assertFalse(result)
+        mock_print.assert_called_once_with("ERROR: Invalid lens position: invalid")
+        self.model.picam2.set_controls.assert_not_called()
 
 
 # Test the Set Motion Params Functionality
@@ -899,6 +1013,17 @@ class TestCameraCoreModelConfig(unittest.TestCase):
         self.assertEqual(self.model.config["rotation"], 90)
         self.assertTrue(self.model.config["hflip"])
         self.assertFalse(self.model.config["vflip"])
+
+    def test_process_focus_settings(self):
+        """Test parsing a persisted manual focus setting."""
+        parsed_configs = {"focus_mode": "MANUAL 150"}
+
+        self.model.process_configs_from_file(parsed_configs)
+
+        self.assertEqual(
+            self.model.config["focus_mode"], libcamera.controls.AfModeEnum.Manual
+        )
+        self.assertEqual(self.model.config["lens_position"], 1.5)
 
     def test_process_fifo_and_status_file_settings(self):
         """Test parsing of fifo and status file settings."""
