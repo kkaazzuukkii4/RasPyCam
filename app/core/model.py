@@ -147,6 +147,8 @@ class CameraCoreModel:
         self.write_to_config = (
             {}
         )  # Dict to store settings to write into the user_config file.
+        self._defer_user_config_write = True
+        self._pending_auto_image_settings = set()
 
         # Set up internal flags.
         self.current_status = (
@@ -197,6 +199,9 @@ class CameraCoreModel:
             self.config["user_config"]
         )  # Loads starting configs from the specified config file.
         self.read_user_config()  # Loads user configs to dict to write back.
+        self._defer_user_config_write = False
+        if self._pending_auto_image_settings:
+            self.save_user_config()
 
         # Turn off the preview by default if on solo stream mode.
         if self.config["solo_stream_mode"]:
@@ -813,9 +818,27 @@ class CameraCoreModel:
 
         # Parse still image settings.
         if "image_width" in parsed_configs:
-            self.config["image_width"] = int(parsed_configs["image_width"])
+            image_width = parsed_configs["image_width"]
+            if image_width.lower() == "auto":
+                self.config["image_width"] = self.picam2.sensor_resolution[0]
+                self.write_to_config["image_width"] = str(
+                    self.config["image_width"]
+                )
+                self._pending_auto_image_settings.add("image_width")
+            else:
+                self.config["image_width"] = int(image_width)
+                self._pending_auto_image_settings.discard("image_width")
         if "image_height" in parsed_configs:
-            self.config["image_height"] = int(parsed_configs["image_height"])
+            image_height = parsed_configs["image_height"]
+            if image_height.lower() == "auto":
+                self.config["image_height"] = self.picam2.sensor_resolution[1]
+                self.write_to_config["image_height"] = str(
+                    self.config["image_height"]
+                )
+                self._pending_auto_image_settings.add("image_height")
+            else:
+                self.config["image_height"] = int(image_height)
+                self._pending_auto_image_settings.discard("image_height")
         if "image_quality" in parsed_configs:
             self.config["image_quality"] = int(parsed_configs["image_quality"])
 
@@ -897,6 +920,9 @@ class CameraCoreModel:
         if "tl_interval" in parsed_configs:
             self.config["tl_interval"] = int(parsed_configs["tl_interval"])
 
+        if self._pending_auto_image_settings and not self._defer_user_config_write:
+            self.save_user_config()
+
     def read_user_config(self):
         """Loads the settings for the user config file into the write_to_configs dict
         in order to ready for writing into the file.
@@ -909,6 +935,16 @@ class CameraCoreModel:
                     setting = strippedline.split()
                     key, value = setting[0], " ".join(setting[1:])
                     self.write_to_config[key] = value if value else None
+
+    def save_user_config(self):
+        """Saves queued settings to the user configuration file."""
+        for setting in self._pending_auto_image_settings:
+            self.write_to_config[setting] = str(self.config[setting])
+        with open(self.config["user_config"], "w") as uconfig:
+            for key, value in self.write_to_config.items():
+                line = key + " " + (value if value is not None else "") + "\n"
+                uconfig.write(line)
+        self._pending_auto_image_settings.clear()
 
     def set_image_adjustment(self, adjustment_type, value):
         """Adjusts camera's sharpness, contrast, brightness, or saturation.

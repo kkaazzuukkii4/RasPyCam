@@ -849,6 +849,17 @@ class TestCameraCoreModelConfig(unittest.TestCase):
         self.assertEqual(model.config["user_config"], "/tmp/user_config")
         self.assertEqual(mock_file.call_count, 5)
 
+    @patch("builtins.open", new_callable=mock_open)
+    def test_save_user_config_with_none_value(self, mock_file):
+        """Test saving a user config setting with no value."""
+        self.model.config["user_config"] = "/tmp/user_config"
+        self.model.write_to_config = {"annotation": None}
+
+        self.model.save_user_config()
+
+        mock_file.assert_called_once_with("/tmp/user_config", "w")
+        mock_file().write.assert_called_once_with("annotation \n")
+
     def test_process_annotation_settings(self):
         """Test parsing of annotation-related settings."""
         parsed_configs = {
@@ -955,6 +966,64 @@ class TestCameraCoreModelConfig(unittest.TestCase):
         self.assertEqual(self.model.config["image_width"], 4000)
         self.assertEqual(self.model.config["image_height"], 3000)
         self.assertEqual(self.model.config["image_quality"], 85)
+
+    @patch("builtins.open", new_callable=mock_open)
+    def test_process_still_image_auto_settings(self, mock_file):
+        """Test resolving automatic still image dimensions and saving them."""
+        self.mock_picamera2.sensor_resolution = (4608, 2592)
+        self.model.config["user_config"] = "/tmp/user_config"
+        self.model.write_to_config = {}
+        parsed_configs = {
+            "image_width": "AUTO",
+            "image_height": "auto",
+        }
+
+        self.model.process_configs_from_file(parsed_configs)
+
+        self.assertEqual(self.model.config["image_width"], 4608)
+        self.assertEqual(self.model.config["image_height"], 2592)
+        self.assertEqual(self.model.write_to_config["image_width"], "4608")
+        self.assertEqual(self.model.write_to_config["image_height"], "2592")
+        mock_file.assert_called_once_with("/tmp/user_config", "w")
+        mock_file().write.assert_has_calls(
+            [call("image_width 4608\n"), call("image_height 2592\n")]
+        )
+
+    @patch("builtins.open", new_callable=mock_open)
+    def test_process_still_image_height_auto_only(self, mock_file):
+        """Test resolving only the automatic still image height."""
+        self.mock_picamera2.sensor_resolution = (4608, 2592)
+        self.model.config["user_config"] = "/tmp/user_config"
+        self.model.write_to_config = {}
+        parsed_configs = {
+            "image_width": "4000",
+            "image_height": "AuTo",
+        }
+
+        self.model.process_configs_from_file(parsed_configs)
+
+        self.assertEqual(self.model.config["image_width"], 4000)
+        self.assertEqual(self.model.config["image_height"], 2592)
+        self.assertNotIn("image_width", self.model.write_to_config)
+        self.assertEqual(self.model.write_to_config["image_height"], "2592")
+        mock_file.assert_called_once_with("/tmp/user_config", "w")
+        mock_file().write.assert_called_once_with("image_height 2592\n")
+
+    @patch.object(CameraCoreModel, "save_user_config")
+    def test_process_still_image_numeric_settings_do_not_write(self, mock_save):
+        """Test numeric still image dimensions retain the existing behavior."""
+        self.model.write_to_config = {"existing": "value"}
+        parsed_configs = {
+            "image_width": "4000",
+            "image_height": "3000",
+        }
+
+        self.model.process_configs_from_file(parsed_configs)
+
+        self.assertEqual(self.model.config["image_width"], 4000)
+        self.assertEqual(self.model.config["image_height"], 3000)
+        self.assertEqual(self.model.write_to_config, {"existing": "value"})
+        mock_save.assert_not_called()
 
     def test_process_motion_settings(self):
         """Test parsing of motion detection settings."""
