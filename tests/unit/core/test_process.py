@@ -6,7 +6,6 @@ import signal
 import time
 from core.process import (
     on_sigint_sigterm,
-    update_status_file,
     setup_fifo,
     parse_incoming_commands,
     make_cmd_lists,
@@ -48,7 +47,7 @@ class TestProcess(unittest.TestCase):
         model.config = {"status_file": "/tmp/status.txt"}
         model.current_status = "status"
 
-        update_status_file(model)
+        CameraCoreModel.update_status_file(model)
 
         # Check if os.makedirs was called since the directory does not exist
         mock_makedirs.assert_called_once_with("/tmp")
@@ -66,7 +65,7 @@ class TestProcess(unittest.TestCase):
         model.config = {"status_file": "/tmp/status.txt"}
         model.current_status = "status"
 
-        update_status_file(model)
+        CameraCoreModel.update_status_file(model)
 
         # Check if os.makedirs was not called since the directory exists
         mock_makedirs.assert_not_called()
@@ -472,10 +471,7 @@ class TestProcess(unittest.TestCase):
         )
 
     @patch("core.process.execute_command")
-    @patch("core.process.update_status_file")
-    def test_execute_all_commands_invalid_group_command(
-        self, mock_update_status_file, mock_execute_command
-    ):
+    def test_execute_all_commands_invalid_group_command(self, mock_execute_command):
         # Mock the CameraCoreModel and its attributes
         CameraCoreModel.main_camera = "main_cam"
         cams = {"main_cam": MagicMock()}
@@ -489,10 +485,7 @@ class TestProcess(unittest.TestCase):
         mock_execute_command.assert_called_once()
 
     @patch("core.process.execute_command")
-    @patch("core.process.update_status_file")
-    def test_execute_all_commands_invalid_single_command(
-        self, mock_update_status_file, mock_execute_command
-    ):
+    def test_execute_all_commands_invalid_single_command(self, mock_execute_command):
         # Mock the CameraCoreModel and its attributes
         CameraCoreModel.main_camera = "main_cam"
         cams = {"main_cam": MagicMock()}
@@ -506,10 +499,7 @@ class TestProcess(unittest.TestCase):
         mock_execute_command.assert_called_once()
 
     @patch("core.process.execute_command")
-    @patch("core.process.update_status_file")
-    def test_execute_all_commands_group_command(
-        self, mock_update_status_file, mock_execute_command
-    ):
+    def test_execute_all_commands_group_command(self, mock_execute_command):
         # Mock the CameraCoreModel and its attributes
         CameraCoreModel.main_camera = "main_cam"
         cams = {"main_cam": MagicMock()}
@@ -523,10 +513,7 @@ class TestProcess(unittest.TestCase):
         self.assertEqual(mock_execute_command.call_count, 2)
 
     @patch("core.process.execute_command")
-    @patch("core.process.update_status_file")
-    def test_execute_all_commands_single_command(
-        self, mock_update_status_file, mock_execute_command
-    ):
+    def test_execute_all_commands_single_command(self, mock_execute_command):
         # Mock the CameraCoreModel and its attributes
         CameraCoreModel.main_camera = "main_cam"
         cams = {"main_cam": MagicMock()}
